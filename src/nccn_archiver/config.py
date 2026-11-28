@@ -35,6 +35,13 @@ def _optional_int_env(name: str) -> int | None:
     return parsed if parsed > 0 else None
 
 
+def _bool_env(name: str, default: bool = False) -> bool:
+    value = os.getenv(name, "").strip().lower()
+    if not value:
+        return default
+    return value in ("1", "true", "yes", "on")
+
+
 @dataclass(frozen=True)
 class Settings:
     archive_host_dir: Path | None
@@ -61,6 +68,14 @@ class Settings:
     notify_max_items: int
     feishu_webhook_url: str
     feishu_secret: str
+    gdrive_token_json: str = ""
+    gdrive_token_file: str = ""
+    gdrive_root_folder: str = "VeraMed_Library"
+    gdrive_root_id: str = ""
+    gdrive_target_folder: str = "00_Inbox"
+    gdrive_state_folder: str = ".nccn_state"
+    gdrive_sync_state: bool = True
+    skip_local_save: bool = False
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -93,6 +108,14 @@ class Settings:
             notify_max_items=max(1, int(os.getenv("NCCN_NOTIFY_MAX_ITEMS", "20"))),
             feishu_webhook_url=os.getenv("NCCN_FEISHU_WEBHOOK_URL", ""),
             feishu_secret=os.getenv("NCCN_FEISHU_SECRET", ""),
+            gdrive_token_json=os.getenv("GDRIVE_TOKEN_JSON", "").strip(),
+            gdrive_token_file=os.getenv("GDRIVE_TOKEN_FILE", "").strip(),
+            gdrive_root_folder=os.getenv("GDRIVE_ROOT_FOLDER", "VeraMed_Library").strip() or "VeraMed_Library",
+            gdrive_root_id=os.getenv("GDRIVE_ROOT_ID", "").strip(),
+            gdrive_target_folder=os.getenv("GDRIVE_TARGET_FOLDER", "00_Inbox").strip() or "00_Inbox",
+            gdrive_state_folder=os.getenv("GDRIVE_STATE_FOLDER", ".nccn_state").strip() or ".nccn_state",
+            gdrive_sync_state=_bool_env("GDRIVE_SYNC_STATE", True),
+            skip_local_save=_bool_env("NCCN_SKIP_LOCAL_SAVE", False),
         )
 
     @property
@@ -102,3 +125,7 @@ class Settings:
     @property
     def has_feishu_notifications(self) -> bool:
         return self.notify_provider == "feishu" and bool(self.feishu_webhook_url)
+
+    @property
+    def has_gdrive(self) -> bool:
+        return bool(self.gdrive_token_json or self.gdrive_token_file)

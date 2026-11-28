@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+from contextlib import AsyncExitStack
 import logging
 from pathlib import Path
 
 from .config import Settings
 from .downloader import NCCNClient
 from .fingerprint import PdfFingerprint, pdf_fingerprint
+from .gdrive import GoogleDriveSync
 from .index import build_public_index, filter_guidelines, save_index
 from .models import ArchivedUpdate, FailedGuideline, Guideline, RunSummary
 from .naming import guideline_pdf_filename, slugify, version_token
@@ -63,7 +65,21 @@ async def run_once(
     checked = updated = skipped = failed = 0
     update_records: list[ArchivedUpdate] = []
     failure_records: list[FailedGuideline] = []
-    async with NCCNClient(settings) as client:
+
+    async with AsyncExitStack() as stack:
+        gdrive: GoogleDriveSync | None = None
+        if settings.has_gdrive:
+            gdrive = await stack.enter_async_context(GoogleDriveSync(settings))
+            if settings.gdrive_sync_state:
+                remote_state = await gdrive.load_remote_state()
+                if remote_state:
+                    state = remote_state
+                    LOGGER.info(
+                        "Loaded remote NCCN manifest from Google Drive (%s tracked guidelines)",
+                        len(state.get("guidelines", {})),
+                    )
+
+        client = await stack.enter_async_context(NCCNClient(settings))
         for guideline in guidelines:
             checked += 1
             try:
@@ -100,11 +116,26 @@ async def run_once(
                     LOGGER.info("Would archive update: %s", guideline.title)
                     continue
 
-                historical_path.parent.mkdir(parents=True, exist_ok=True)
-                latest_path.parent.mkdir(parents=True, exist_ok=True)
-                historical_path.write_bytes(downloaded.content)
-                latest_path.write_bytes(downloaded.content)
-                _remove_previous_latest(previous, latest_path)
+                gdrive_file_id = ""
+                if gdrive is not None:
+                    gdrive_file_id = await gdrive.upload_bytes(
+                        settings.gdrive_target_folder,
+                        latest_path.name,
+                        downloaded.content,
+                        mime_type="application/pdf",
+                        app_properties={
+                            "nccn_slug": guideline.slug,
+                            "nccn_version": version or "",
+                            "nccn_content_sha256": fingerprint.content_sha256[:32],
+                        },
+                    )
+
+                if not settings.skip_local_save:
+                    historical_path.parent.mkdir(parents=True, exist_ok=True)
+                    latest_path.parent.mkdir(parents=True, exist_ok=True)
+                    historical_path.write_bytes(downloaded.content)
+                    latest_path.write_bytes(downloaded.content)
+                    _remove_previous_latest(previous, latest_path)
 
                 state["guidelines"][guideline.slug] = {
                     "title": guideline.title,
@@ -126,8 +157,11 @@ async def run_once(
                     "archived_at": archived_at,
                     "historical_path": str(historical_path),
                     "latest_path": str(latest_path),
+                    **({"gdrive_file_id": gdrive_file_id, "gdrive_folder": settings.gdrive_target_folder} if gdrive_file_id else {}),
                 }
                 save_state(settings.state_file, state)
+                if gdrive is not None and settings.gdrive_sync_state:
+                    await gdrive.save_remote_state(state)
                 updated += 1
                 update_records.append(update_record)
                 LOGGER.info("Archived: %s", guideline.title)

@@ -170,6 +170,17 @@ NCCN_COOKIE=ASP.NET_SessionId=...; other_cookie=...
 
 Treat this like a password. It expires and should not be committed.
 
+## GitHub Actions Daily Sync to Google Drive
+
+This repo includes `.github/workflows/daily-nccn-sync.yml` to check NCCN guideline updates every day at **06:00 Beijing Time (22:00 UTC)** and upload new/updated PDFs directly to your personal Google Drive (`VeraMed_Library/00_Inbox` by default, so VeraMed automatically ingests and indexes them into `02_Guidelines/NCCN/`).
+
+- No PDFs or `manifest.json` are ever committed back to Git: incremental state is persisted privately in Google Drive at `VeraMed_Library/.nccn_state/manifest.json`.
+- Configure the following **GitHub Repository Secrets** (`Settings -> Secrets and variables -> Actions`):
+  - `NCCN_USERNAME` and `NCCN_PASSWORD` (or `NCCN_COOKIE` if NCCN login requires browser verification)
+  - `GDRIVE_TOKEN_JSON`: the JSON content of your authorized Google Drive OAuth token (`client_id`, `client_secret`, `refresh_token`, optional `root_id`)
+  - Optional: `NCCN_FEISHU_WEBHOOK_URL` and `NCCN_FEISHU_SECRET` for Feishu update cards
+- To test with one guideline first, open **Actions -> Daily NCCN Guidelines Sync to Google Drive -> Run workflow**, set `include_slugs=non-small-cell-lung-cancer` and `limit=1`.
+
 ## Operational Notes
 
 - The script stores the raw PDF SHA-256, but update detection uses a normalized PDF content fingerprint so NCCN's per-download footer timestamp does not create duplicate versions.

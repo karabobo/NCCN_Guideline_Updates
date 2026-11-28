@@ -1,0 +1,88 @@
+name: Daily NCCN Guidelines Sync to Google Drive
+
+on:
+  schedule:
+    # Daily at 06:00 Beijing Time (22:00 UTC)
+    - cron: '0 22 * * *'
+  workflow_dispatch:
+    inputs:
+      categories:
+        description: 'NCCN categories to scan (1=Cancer Treatment, 1,2,3,4=All)'
+        required: false
+        default: '1'
+        type: string
+      include_slugs:
+        description: 'Optional comma-separated slugs for targeted test (e.g. non-small-cell-lung-cancer,gastric-cancer)'
+        required: false
+        default: ''
+        type: string
+      limit:
+        description: 'Optional max guidelines to download (leave empty for all)'
+        required: false
+        default: ''
+        type: string
+      target_folder:
+        description: 'Target folder inside VeraMed_Library on Google Drive'
+        required: false
+        default: '00_Inbox'
+        type: string
+      dry_run:
+        description: 'Check updates without uploading PDFs to Google Drive'
+        required: false
+        default: false
+        type: boolean
+
+concurrency:
+  group: nccn-daily-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Run NCCN sync to Google Drive
+        env:
+          PYTHONPATH: src
+          NCCN_ARCHIVE_DIR: /tmp/nccn_archive
+          NCCN_SKIP_LOCAL_SAVE: 'true'
+          NCCN_CATEGORIES: ${{ inputs.categories || vars.NCCN_CATEGORIES || '1' }}
+          NCCN_INCLUDE_SLUGS: ${{ inputs.include_slugs || vars.NCCN_INCLUDE_SLUGS || '' }}
+          NCCN_EXCLUDE_SLUGS: ${{ vars.NCCN_EXCLUDE_SLUGS || '' }}
+          NCCN_PDF_VARIANTS: ${{ vars.NCCN_PDF_VARIANTS || 'primary' }}
+          NCCN_LIMIT: ${{ inputs.limit || '' }}
+          NCCN_REQUEST_DELAY_SECONDS: '2'
+          NCCN_MAX_CONCURRENCY: '2'
+          NCCN_USERNAME: ${{ secrets.NCCN_USERNAME }}
+          NCCN_PASSWORD: ${{ secrets.NCCN_PASSWORD }}
+          NCCN_COOKIE: ${{ secrets.NCCN_COOKIE }}
+          GDRIVE_TOKEN_JSON: ${{ secrets.GDRIVE_TOKEN_JSON }}
+          GDRIVE_ROOT_FOLDER: ${{ vars.GDRIVE_ROOT_FOLDER || 'VeraMed_Library' }}
+          GDRIVE_TARGET_FOLDER: ${{ inputs.target_folder || vars.GDRIVE_TARGET_FOLDER || '00_Inbox' }}
+          GDRIVE_STATE_FOLDER: '.nccn_state'
+          GDRIVE_SYNC_STATE: 'true'
+          NCCN_FEISHU_WEBHOOK_URL: ${{ secrets.NCCN_FEISHU_WEBHOOK_URL }}
+          NCCN_FEISHU_SECRET: ${{ secrets.NCCN_FEISHU_SECRET }}
+          NCCN_NOTIFY_ON: 'changes'
+          NCCN_NOTIFY_TITLE: 'NCCN 指南自动更新（已同步至 Google Drive）'
+        run: |
+          if [ -n "$NCCN_FEISHU_WEBHOOK_URL" ]; then
+            export NCCN_NOTIFY_PROVIDER=feishu
+          fi
+          FLAGS=""
+          if [ "${{ inputs.dry_run }}" = "true" ]; then
+            FLAGS="--dry-run"
+          fi
+          python -m nccn_archiver $FLAGS
